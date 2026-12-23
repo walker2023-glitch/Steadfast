@@ -24,6 +24,11 @@ Steadfast still persists to `localStorage` via the `Store` layer. See
 [`supabase/README.md`](./supabase/README.md) and
 [`docs/SHARED_APP_ARCHITECTURE.md`](./docs/SHARED_APP_ARCHITECTURE.md).
 
+A Neon / standard Postgres copy of the schema lives under [`db/neon/`](./db/neon/).
+The phased plan for moving roommate testing onto Neon, while keeping the
+Supabase files as a fallback, is in
+[`docs/NEON_MIGRATION_PLAN.md`](./docs/NEON_MIGRATION_PLAN.md).
+
 ## Run locally
 
 ```bash
