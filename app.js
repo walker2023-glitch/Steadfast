@@ -6,7 +6,7 @@
   // ─── Build marker ────────────────────────────────────────────
   // Bump this (and the ?v= query in index.html) when shipping changes.
   // Verify the browser loaded the latest file by checking this in the console.
-  const APP_VERSION = '1.0.0';
+  const APP_VERSION = '1.1.0';
   window.STEADFAST_BUILD = APP_VERSION;
   console.info(`Steadfast app.js v${APP_VERSION} loaded`);
 
@@ -39,6 +39,32 @@
     householdId: 'local-household',
     visibility: 'private',
   };
+
+  const CLOUD_CACHE_KEY = 'steadfast-cloud-cache-v1';
+  const CLOUD_IMPORT_FLAG = 'steadfast-imported-v1';
+  let cloudAvailable = false;
+  let cloudSession = null;
+  let cloudLocalOnly = false;
+  let cloudSaveTimer = null;
+  let authMode = 'signin';
+  let authError = '';
+  let householdError = '';
+  let latestInviteCode = '';
+
+  function currentIdentity() {
+    if (cloudSession && cloudSession.user) {
+      return {
+        ownerId: cloudSession.user.id,
+        householdId: cloudSession.memberships?.[0]?.householdId || null,
+        visibility: 'private',
+      };
+    }
+    return LOCAL_IDENTITY;
+  }
+
+  function cloudClient() {
+    return window.SteadfastCloud;
+  }
 
   const CATEGORIES = [
     { id: 'Personal', color: 'blue', label: 'Personal' },
@@ -508,9 +534,9 @@
       createdAt: e.createdAt || new Date().toISOString(),
       updatedAt: e.updatedAt || new Date().toISOString(),
       isSeed: !!e.isSeed,
-      ownerId: e.ownerId || LOCAL_IDENTITY.ownerId,
-      householdId: e.householdId || LOCAL_IDENTITY.householdId,
-      visibility: e.visibility || LOCAL_IDENTITY.visibility,
+      ownerId: e.ownerId || currentIdentity().ownerId,
+      householdId: e.householdId || currentIdentity().householdId,
+      visibility: e.visibility || currentIdentity().visibility,
     };
   }
 
@@ -524,9 +550,9 @@
       email: p.email || '',
       note: p.note || '',
       isSeed: !!p.isSeed,
-      ownerId: p.ownerId || LOCAL_IDENTITY.ownerId,
-      householdId: p.householdId || LOCAL_IDENTITY.householdId,
-      visibility: p.visibility || LOCAL_IDENTITY.visibility,
+      ownerId: p.ownerId || currentIdentity().ownerId,
+      householdId: p.householdId || currentIdentity().householdId,
+      visibility: p.visibility || currentIdentity().visibility,
     };
   }
 
@@ -541,9 +567,9 @@
       color: g.color === 'green' ? 'mint' : g.color || 'blue',
       status: g.status || 'active',
       isSeed: !!g.isSeed,
-      ownerId: g.ownerId || LOCAL_IDENTITY.ownerId,
-      householdId: g.householdId || LOCAL_IDENTITY.householdId,
-      visibility: g.visibility || LOCAL_IDENTITY.visibility,
+      ownerId: g.ownerId || currentIdentity().ownerId,
+      householdId: g.householdId || currentIdentity().householdId,
+      visibility: g.visibility || currentIdentity().visibility,
     };
   }
 
@@ -558,9 +584,9 @@
       priority: f.priority || 'normal',
       status: f.status || 'open',
       isSeed: !!f.isSeed,
-      ownerId: f.ownerId || LOCAL_IDENTITY.ownerId,
-      householdId: f.householdId || LOCAL_IDENTITY.householdId,
-      visibility: f.visibility || LOCAL_IDENTITY.visibility,
+      ownerId: f.ownerId || currentIdentity().ownerId,
+      householdId: f.householdId || currentIdentity().householdId,
+      visibility: f.visibility || currentIdentity().visibility,
     };
   }
 
@@ -570,9 +596,9 @@
       weekStart: r.weekStart || todayISO(),
       carry: r.carry || '',
       savedAt: r.savedAt || new Date().toISOString(),
-      ownerId: r.ownerId || LOCAL_IDENTITY.ownerId,
-      householdId: r.householdId || LOCAL_IDENTITY.householdId,
-      visibility: r.visibility || LOCAL_IDENTITY.visibility,
+      ownerId: r.ownerId || currentIdentity().ownerId,
+      householdId: r.householdId || currentIdentity().householdId,
+      visibility: r.visibility || currentIdentity().visibility,
     };
   }
 
@@ -613,12 +639,55 @@
   const prefs = Store.loadPrefs(STORAGE_KEYS.prefs, LEGACY_KEYS.prefs, { view: 'month' });
 
   function persistAll() {
+    if (cloudSession) {
+      Store.write(CLOUD_CACHE_KEY, buildWorkspace());
+      queueCloudSave();
+      return;
+    }
     Store.write(STORAGE_KEYS.events, events);
     Store.write(STORAGE_KEYS.people, people);
     Store.write(STORAGE_KEYS.goals, goals);
     Store.write(STORAGE_KEYS.followUps, followUps);
     Store.write(STORAGE_KEYS.reviews, reviews);
     Store.write(STORAGE_KEYS.prefs, prefs);
+  }
+
+  function queueCloudSave() {
+    if (!cloudSession || !cloudClient()) return;
+    clearTimeout(cloudSaveTimer);
+    cloudSaveTimer = setTimeout(async () => {
+      try {
+        const saved = await cloudClient().saveWorkspace({
+          householdId: currentIdentity().householdId,
+          data: { events, people, goals, followUps, reviews, prefs },
+        });
+        applyCloudWorkspace(saved);
+        render();
+      } catch (err) {
+        console.warn('Steadfast: cloud save failed', err);
+      }
+    }, 250);
+  }
+
+  function applyCloudWorkspace(payload) {
+    const data = payload && payload.data ? payload.data : payload;
+    if (!data) return;
+    events = (data.events || []).map(normalizeEvent);
+    people = (data.people || []).map(normalizePerson);
+    goals = (data.goals || []).map(normalizeGoal);
+    followUps = (data.followUps || []).map(normalizeFollowUp);
+    reviews = (data.reviews || []).map(normalizeReview);
+    if (payload && payload.memberships && cloudSession) {
+      cloudSession.memberships = payload.memberships;
+    }
+  }
+
+  function localDataLooksImportable() {
+    const keys = Object.values(STORAGE_KEYS);
+    return keys.some((key) => {
+      const value = Store.read(key, null);
+      return Array.isArray(value) ? value.length > 0 : false;
+    });
   }
 
   // ─── Workspace export / import (local backup + portability) ───
@@ -869,7 +938,143 @@
   }
 
   // ─── Render shell ────────────────────────────────────────────
+  function renderAuth() {
+    const root = document.querySelector('#root');
+    const signingUp = authMode === 'signup';
+    root.innerHTML = `
+      <div class="auth-screen">
+        <form class="auth-card" id="auth-form">
+          <div class="brand">
+            <div class="brand-mark" aria-hidden="true">S</div>
+            <div>
+              <strong>steadfast</strong>
+              <span>Roommate beta</span>
+            </div>
+          </div>
+          <h1>${signingUp ? 'Create your account' : 'Sign in'}</h1>
+          <p class="auth-copy">Share a household calendar with roommates. Private notes stay private.</p>
+          ${
+            signingUp
+              ? `<label>Display name
+                  <input name="displayName" autocomplete="name" required />
+                </label>`
+              : ''
+          }
+          <label>Email
+            <input name="email" type="email" autocomplete="username" required />
+          </label>
+          <label>Password
+            <input name="password" type="password" autocomplete="${signingUp ? 'new-password' : 'current-password'}" minlength="8" required />
+          </label>
+          ${authError ? `<p class="form-error" role="alert">${escapeHtml(authError)}</p>` : ''}
+          <button type="submit" class="primary-button auth-submit">${signingUp ? 'Create account' : 'Sign in'}</button>
+          <button type="button" class="text-link" id="auth-toggle">
+            ${signingUp ? 'Already have an account? Sign in' : 'Need an account? Sign up'}
+          </button>
+          <button type="button" class="secondary-button" id="auth-local">Use this device only</button>
+        </form>
+      </div>
+    `;
+    root.querySelector('#auth-toggle').onclick = () => {
+      authMode = signingUp ? 'signin' : 'signup';
+      authError = '';
+      renderAuth();
+    };
+    root.querySelector('#auth-local').onclick = () => {
+      cloudLocalOnly = true;
+      cloudSession = null;
+      render();
+    };
+    root.querySelector('#auth-form').onsubmit = async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      authError = '';
+      try {
+        const payload = {
+          email: String(fd.get('email') || ''),
+          password: String(fd.get('password') || ''),
+          displayName: String(fd.get('displayName') || ''),
+        };
+        const result = signingUp
+          ? await cloudClient().signup(payload)
+          : await cloudClient().signin(payload);
+        cloudSession = result;
+        await afterCloudSignIn();
+      } catch (err) {
+        authError = err.message || 'Could not sign in.';
+        renderAuth();
+      }
+    };
+  }
+
+  function renderHouseholdSetup() {
+    const root = document.querySelector('#root');
+    root.innerHTML = `
+      <div class="auth-screen">
+        <div class="auth-card">
+          <div class="brand">
+            <div class="brand-mark" aria-hidden="true">S</div>
+            <div>
+              <strong>steadfast</strong>
+              <span>${escapeHtml(cloudSession.user.displayName)}</span>
+            </div>
+          </div>
+          <h1>Join a household</h1>
+          <p class="auth-copy">Create a household for your apartment, or enter an invite code from a roommate.</p>
+          <form id="household-create">
+            <label>Household name
+              <input name="name" placeholder="Apartment 4B" required />
+            </label>
+            <button type="submit" class="primary-button auth-submit">Create household</button>
+          </form>
+          <form id="household-join">
+            <label>Invite code
+              <input name="code" placeholder="Invite code" autocapitalize="characters" required />
+            </label>
+            <button type="submit" class="secondary-button auth-submit">Join with code</button>
+          </form>
+          ${householdError ? `<p class="form-error" role="alert">${escapeHtml(householdError)}</p>` : ''}
+          <button type="button" class="text-link" id="household-signout">Sign out</button>
+        </div>
+      </div>
+    `;
+    root.querySelector('#household-create').onsubmit = async (e) => {
+      e.preventDefault();
+      householdError = '';
+      try {
+        await cloudClient().createHousehold(String(new FormData(e.target).get('name') || ''));
+        cloudSession = await cloudClient().me();
+        await afterCloudSignIn();
+      } catch (err) {
+        householdError = err.message || 'Could not create household.';
+        renderHouseholdSetup();
+      }
+    };
+    root.querySelector('#household-join').onsubmit = async (e) => {
+      e.preventDefault();
+      householdError = '';
+      try {
+        await cloudClient().acceptInvite(String(new FormData(e.target).get('code') || ''));
+        cloudSession = await cloudClient().me();
+        await afterCloudSignIn();
+      } catch (err) {
+        householdError = err.message || 'Could not join household.';
+        renderHouseholdSetup();
+      }
+    };
+    root.querySelector('#household-signout').onclick = () => signOutCloud();
+  }
+
   function render() {
+    if (cloudAvailable && !cloudLocalOnly && !cloudSession) {
+      renderAuth();
+      return;
+    }
+    if (cloudSession && !(cloudSession.memberships || []).length) {
+      renderHouseholdSetup();
+      return;
+    }
+
     const root = document.querySelector('#root');
     const todayLabel = new Date().toLocaleDateString('en-US', {
       weekday: 'long',
@@ -908,8 +1113,12 @@
               <small>${weekProgress()}% of planned intentions completed</small>
             </div>
             <div class="profile">
-              <span class="avatar">D</span>
-              <span><strong>Dallas</strong><small>Personal space</small></span>
+              <span class="avatar">${escapeHtml((cloudSession?.user?.displayName || 'D').slice(0, 1).toUpperCase())}</span>
+              <span><strong>${escapeHtml(cloudSession?.user?.displayName || 'Dallas')}</strong><small>${
+                cloudSession
+                  ? escapeHtml(cloudSession.memberships?.[0]?.name || 'Household')
+                  : 'Personal space'
+              }</small></span>
             </div>
             <div class="workspace-tools">
               <span class="eyebrow">WORKSPACE</span>
@@ -917,6 +1126,19 @@
                 <button type="button" class="text-link" id="export-workspace">Export</button>
                 <button type="button" class="text-link" id="import-workspace">Import</button>
               </div>
+              ${
+                cloudSession
+                  ? `<div class="workspace-actions">
+                      <button type="button" class="text-link" id="invite-roommate">Invite roommate</button>
+                      <button type="button" class="text-link" id="sign-out">Sign out</button>
+                    </div>
+                    ${
+                      latestInviteCode
+                        ? `<p class="invite-code" id="invite-code">Invite code: <strong>${escapeHtml(latestInviteCode)}</strong></p>`
+                        : ''
+                    }`
+                  : ''
+              }
             </div>
           </div>
         </aside>
@@ -927,8 +1149,20 @@
               <span class="eyebrow">${todayLabel}</span>
               <h1>${activeTab === 'Planner' ? 'Your week, intentionally.' : activeTab}</h1>
             </div>
-            <button type="button" class="today-button" id="today">Today</button>
+            <div class="topbar-actions">
+              ${
+                cloudSession
+                  ? `<button type="button" class="today-button" id="invite-roommate-top">Invite</button>`
+                  : ''
+              }
+              <button type="button" class="today-button" id="today">Today</button>
+            </div>
           </header>
+          ${
+            latestInviteCode
+              ? `<p class="invite-banner" id="invite-banner">Invite code: <strong>${escapeHtml(latestInviteCode)}</strong></p>`
+              : ''
+          }
           ${activeTab === 'Planner' ? plannerView() : activeTab === 'People' ? peopleView() : goalsView()}
         </main>
         ${activeTab === 'Planner' ? `<button type="button" class="fab" id="fab-add" aria-label="Add to plan">${icon('plus')}</button>` : ''}
@@ -958,6 +1192,9 @@
     document.querySelector('#today')?.addEventListener('click', goToday);
     document.querySelector('#export-workspace')?.addEventListener('click', exportWorkspace);
     document.querySelector('#import-workspace')?.addEventListener('click', openImportDialog);
+    document.querySelector('#invite-roommate')?.addEventListener('click', inviteRoommate);
+    document.querySelector('#invite-roommate-top')?.addEventListener('click', inviteRoommate);
+    document.querySelector('#sign-out')?.addEventListener('click', signOutCloud);
     document.querySelector('[data-action="toggle-nav"]')?.addEventListener('click', () => {
       mobileNavOpen = !mobileNavOpen;
       render();
@@ -1770,6 +2007,15 @@
           </select>
         </label>
 
+        ${
+          cloudSession
+            ? `<label class="share-toggle">
+                <input type="checkbox" name="shareHousehold" ${draft.visibility === 'household' ? 'checked' : ''} />
+                Share with household
+              </label>`
+            : ''
+        }
+
         <details class="more-fields" ${draft.description || draft.location || draft.personIds.length || draft.goalIds.length || draft.followUp || draft.recurrence !== 'none' ? 'open' : ''}>
           <summary>More details — who, why, and what next</summary>
 
@@ -1940,6 +2186,9 @@
         createdAt: isEdit ? draft.createdAt : new Date().toISOString(),
         updatedAt: new Date().toISOString(),
         isSeed: false,
+        visibility: fd.get('shareHousehold') === 'on' ? 'household' : 'private',
+        householdId: currentIdentity().householdId,
+        ownerId: currentIdentity().ownerId,
       });
 
       if (isEdit) {
@@ -2302,6 +2551,94 @@
     }
   });
 
+  async function inviteRoommate() {
+    const householdId = currentIdentity().householdId;
+    if (!householdId || !cloudClient()) return;
+    try {
+      const result = await cloudClient().createInvite(householdId);
+      latestInviteCode = result.invite.code;
+      render();
+    } catch (err) {
+      alert(err.message || 'Could not create an invite.');
+    }
+  }
+
+  async function signOutCloud() {
+    try {
+      if (cloudClient()) await cloudClient().signout();
+    } catch {
+      // Cookie clear is best-effort; local UI still returns to sign-in.
+    }
+    cloudSession = null;
+    latestInviteCode = '';
+    render();
+  }
+
+  async function maybeImportLocalData() {
+    if (!cloudSession || !cloudClient()) return;
+    if (localStorage.getItem(CLOUD_IMPORT_FLAG) === '1') return;
+    if (!localDataLooksImportable()) return;
+    const shouldImport = confirm(
+      'Import this browser’s Steadfast data into your account? Your local copy will stay in this browser as a backup.'
+    );
+    if (!shouldImport) {
+      localStorage.setItem(CLOUD_IMPORT_FLAG, 'skipped');
+      return;
+    }
+    const saved = await cloudClient().importLocal({
+      householdId: currentIdentity().householdId,
+      data: {
+        events: Store.read(STORAGE_KEYS.events, events),
+        people: Store.read(STORAGE_KEYS.people, people),
+        goals: Store.read(STORAGE_KEYS.goals, goals),
+        followUps: Store.read(STORAGE_KEYS.followUps, followUps),
+        reviews: Store.read(STORAGE_KEYS.reviews, reviews),
+      },
+    });
+    applyCloudWorkspace(saved);
+    localStorage.setItem(CLOUD_IMPORT_FLAG, '1');
+  }
+
+  async function afterCloudSignIn() {
+    const workspace = await cloudClient().loadWorkspace();
+    applyCloudWorkspace(workspace);
+    if (workspace.memberships) cloudSession.memberships = workspace.memberships;
+    if ((cloudSession.memberships || []).length) {
+      await maybeImportLocalData();
+    }
+    render();
+  }
+
+  async function boot() {
+    const client = cloudClient();
+    if (client) {
+      cloudAvailable = await client.probe();
+      if (cloudAvailable && !cloudLocalOnly) {
+        try {
+          cloudSession = await client.me();
+          await afterCloudSignIn();
+          return;
+        } catch {
+          cloudSession = null;
+          renderAuth();
+          return;
+        }
+      }
+    }
+    render();
+  }
+
+  window.addEventListener('focus', async () => {
+    if (!cloudSession || !cloudClient()) return;
+    try {
+      const workspace = await cloudClient().loadWorkspace();
+      applyCloudWorkspace(workspace);
+      render();
+    } catch (err) {
+      console.warn('Steadfast: could not refresh shared workspace', err);
+    }
+  });
+
   // Initial render
-  render();
+  boot();
 })();

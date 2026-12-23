@@ -1,8 +1,9 @@
 # Steadfast — Neon Postgres schema
 
 This folder is the **Neon / standard Postgres** copy of the roommate-beta
-schema. It is **not** wired into the running app yet. Steadfast still persists
-to `localStorage` via the `Store` layer in `app.js`.
+schema. The Path A API in `api/server.js` applies this file on startup and
+uses it as the cloud source of truth. With no API configured, Steadfast still
+persists to `localStorage` via the `Store` layer in `app.js`.
 
 The existing Supabase foundation under [`supabase/`](../../supabase/) and
 `src/lib/supabaseClient.js` is kept intact as a fallback copy. Do not delete or
@@ -55,11 +56,9 @@ createdb steadfast_neon_check
 psql -d steadfast_neon_check -v ON_ERROR_STOP=1 -f db/neon/0001_init_schema.sql
 ```
 
-## What this schema does not do yet
+## What this schema does not do
 
-- It does not create API routes, sessions, or password hashing.
-- It does not enable Row Level Security. The first roommate beta should
-  enforce `owner_id` / household membership in the API. RLS can be added later
+- It does not enable Row Level Security. The roommate beta enforces
+  `owner_id` / household membership in the API. RLS can be added later
   with a transaction-local `app.user_id` setting.
-- It does not migrate `localStorage` data. That is a later, user-prompted
-  import described in the migration plan.
+- First-sign-in `localStorage` import is handled by `POST /api/import/local`.

@@ -3,11 +3,18 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "dev": "node server.js",
-    "start": "node server.js"
+    "api": "node api/server.js",
+    "start": "node api/server.js",
+    "migrate": "node -e \"import('./api/server.js').then(async (m) => { const pool = m.createPool(); await m.applySchema(pool); await pool.end(); })\"",
+    "test": "node --test test/*.test.js"
   },
   "dependencies": {
-    "@supabase/supabase-js": "^2.45.0"
+    "@supabase/supabase-js": "^2.45.0",
+    "pg": "^8.16.3"
   }
 }
