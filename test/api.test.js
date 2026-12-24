@@ -318,6 +318,151 @@ test('two roommates can share a household-visible activity through workspace syn
   });
 });
 
+test('solo signed-in users can save private data without joining a household', async () => {
+  await withServer(async (api) => {
+    const created = await signup(api, 'solo@example.com', 'password123', 'Solo');
+    assert.equal(created.status, 201);
+    assert.deepEqual(created.json.memberships, []);
+
+    const me = await api.request('/api/me');
+    assert.equal(me.status, 200);
+    assert.deepEqual(me.json.memberships, []);
+
+    const saved = await api.request('/api/workspace', {
+      method: 'PUT',
+      body: {
+        householdId: null,
+        data: {
+          people: [
+            {
+              id: 'per-aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
+              name: 'Solo contact',
+              visibility: 'private',
+            },
+          ],
+          goals: [],
+          events: [
+            {
+              id: 'evt-bbbbbbbb-cccc-4ddd-8eee-ffffffffffff',
+              title: 'Solo study block',
+              date: '2026-12-24',
+              allDay: true,
+              visibility: 'private',
+              personIds: [],
+              goalIds: [],
+            },
+          ],
+          followUps: [],
+          reviews: [],
+        },
+      },
+    });
+    assert.equal(saved.status, 200);
+    assert.equal(saved.json.memberships.length, 0);
+    assert.equal(saved.json.data.events[0].title, 'Solo study block');
+    assert.equal(saved.json.data.events[0].visibility, 'private');
+    assert.equal(saved.json.data.events[0].householdId, null);
+    assert.equal(saved.json.data.people[0].name, 'Solo contact');
+
+    const shared = await api.request('/api/activities', {
+      method: 'POST',
+      body: {
+        title: 'Should fail',
+        date: '2026-12-24',
+        allDay: true,
+        visibility: 'household',
+      },
+    });
+    assert.equal(shared.status, 400);
+
+    const reloaded = await api.request('/api/workspace');
+    assert.equal(reloaded.json.data.events.length, 1);
+    assert.equal(reloaded.json.data.people.length, 1);
+  });
+});
+
+test('optional household create and join still share household-visible items', async () => {
+  await withServer(async (api) => {
+    const alex = await signup(api, 'alex.settings@example.com');
+    const alexCookie = alex.cookie;
+    await api.request('/api/workspace', {
+      method: 'PUT',
+      cookie: alexCookie,
+      body: {
+        data: {
+          people: [],
+          goals: [],
+          events: [
+            {
+              id: 'evt-cccccccc-dddd-4eee-8fff-000000000000',
+              title: 'Private before household',
+              date: '2026-12-24',
+              allDay: true,
+              visibility: 'private',
+              personIds: [],
+              goalIds: [],
+            },
+          ],
+          followUps: [],
+          reviews: [],
+        },
+      },
+    });
+
+    const household = await api.request('/api/households', {
+      method: 'POST',
+      body: { name: 'Settings Apt' },
+      cookie: alexCookie,
+    });
+    assert.equal(household.status, 201);
+    const householdId = household.json.household.id;
+
+    const shared = await api.request('/api/activities', {
+      method: 'POST',
+      cookie: alexCookie,
+      body: {
+        title: 'Shared after settings',
+        date: '2026-12-25',
+        allDay: true,
+        visibility: 'household',
+        householdId,
+      },
+    });
+    assert.equal(shared.status, 201);
+
+    const invite = await api.request(`/api/households/${householdId}/invites`, {
+      method: 'POST',
+      body: {},
+      cookie: alexCookie,
+    });
+    assert.equal(invite.status, 201);
+
+    const blair = await signup(api, 'blair.settings@example.com');
+    const blairCookie = blair.cookie;
+    const beforeJoin = await api.request('/api/workspace', { cookie: blairCookie });
+    assert.equal(beforeJoin.json.memberships.length, 0);
+    assert.equal(beforeJoin.json.data.events.length, 0);
+
+    const joined = await api.request('/api/invites/accept', {
+      method: 'POST',
+      cookie: blairCookie,
+      body: { code: invite.json.invite.code },
+    });
+    assert.equal(joined.status, 200);
+    assert.equal(joined.json.memberships[0].householdId, householdId);
+
+    const blairWorkspace = await api.request('/api/workspace', { cookie: blairCookie });
+    assert.equal(
+      blairWorkspace.json.data.events.some((e) => e.title === 'Shared after settings'),
+      true
+    );
+    assert.equal(
+      blairWorkspace.json.data.events.some((e) => e.title === 'Private before household'),
+      false
+    );
+  });
+});
+
 test('production static host does not serve repo files', async () => {
   await withServer(async (api) => {
     const schema = await fetch(`${api.base}/db/neon/0001_init_schema.sql`);

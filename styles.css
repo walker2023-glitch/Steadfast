@@ -1298,3 +1298,42 @@ nav { display: grid; gap: 5px; }
   gap: 8px;
   align-items: center;
 }
+.settings-view { display: grid; gap: 16px; }
+.settings-card {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  padding: 20px;
+  display: grid;
+  gap: 12px;
+}
+.settings-card h3 {
+  margin: 0;
+  color: var(--navy);
+  font-size: 18px;
+}
+.settings-copy { color: var(--muted); margin: 0; }
+.settings-form {
+  display: grid;
+  gap: 10px;
+}
+.settings-form label {
+  display: grid;
+  gap: 6px;
+  font-weight: 600;
+  font-size: 14px;
+}
+.settings-form input {
+  width: 100%;
+  min-height: 44px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+.settings-form .primary-button,
+.settings-form .secondary-button,
+.settings-card .primary-button,
+.settings-card .secondary-button {
+  width: 100%;
+  min-height: 44px;
+}

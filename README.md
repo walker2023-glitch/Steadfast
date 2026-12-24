@@ -59,7 +59,7 @@ Use one free Render **web service** that builds this repo and runs the API + fro
 - Health check path: `/api/health`
 - Required env vars: `DATABASE_URL` (Neon pooled URL), `SESSION_SECRET`
 
-[`render.yaml`](./render.yaml) describes the same free web service. After the service is live, two people can sign up, one creates a household and invite code, the other joins, and household-visible activities sync through the API.
+[`render.yaml`](./render.yaml) describes the same free web service. After the service is live, a signed-in user can plan solo. Creating or joining a household is optional and lives in Settings; household-visible activities then sync across members.
 
 `index.html` also loads `app.js`/`styles.css` with a fixed `?v=` version string; bump it when shipping changes so production caches update without disabling caching entirely.
 

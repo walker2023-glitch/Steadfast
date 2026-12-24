@@ -4,6 +4,8 @@ This folder is the **Neon / standard Postgres** copy of the roommate-beta
 schema. The Path A API in `api/server.js` applies this file on startup and
 uses it as the cloud source of truth. With no API configured, Steadfast still
 persists to `localStorage` via the `Store` layer in `app.js`.
+Signed-in users can save private rows with a null `household_id`; a household
+is only required when `visibility = 'household'`.
 
 The existing Supabase foundation under [`supabase/`](../../supabase/) and
 `src/lib/supabaseClient.js` is kept intact as a fallback copy. Do not delete or

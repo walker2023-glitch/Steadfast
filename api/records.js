@@ -232,7 +232,12 @@ export async function resolveRemoteId(db, userId, collection, localId) {
 }
 
 export function requireHouseholdForShare(visibility, householdId, householdIds) {
-  if (visibility !== 'household') return householdId || null;
+  if (visibility !== 'household') {
+    // Solo signed-in users keep private rows with a null household.
+    // If a household id is present, it must be one the caller belongs to.
+    if (!householdId) return null;
+    return householdIds.includes(householdId) ? householdId : null;
+  }
   if (!householdId || !householdIds.includes(householdId)) {
     const err = new Error('Shared items must belong to a household you are in.');
     err.status = 400;

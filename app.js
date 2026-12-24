@@ -6,7 +6,7 @@
   // ─── Build marker ────────────────────────────────────────────
   // Bump this (and the ?v= query in index.html) when shipping changes.
   // Verify the browser loaded the latest file by checking this in the console.
-  const APP_VERSION = '1.1.0';
+  const APP_VERSION = '1.2.0';
   window.STEADFAST_BUILD = APP_VERSION;
   console.info(`Steadfast app.js v${APP_VERSION} loaded`);
 
@@ -395,6 +395,7 @@
     ({
       calendar: '▦',
       users: '♧',
+      settings: '⚙',
       target: '◎',
       plus: '+',
       left: '‹',
@@ -1007,71 +1008,67 @@
     };
   }
 
-  function renderHouseholdSetup() {
-    const root = document.querySelector('#root');
-    root.innerHTML = `
-      <div class="auth-screen">
-        <div class="auth-card">
-          <div class="brand">
-            <div class="brand-mark" aria-hidden="true">S</div>
-            <div>
-              <strong>steadfast</strong>
-              <span>${escapeHtml(cloudSession.user.displayName)}</span>
-            </div>
+  function currentHousehold() {
+    return cloudSession?.memberships?.[0] || null;
+  }
+
+  function settingsView() {
+    const household = currentHousehold();
+    const signedIn = Boolean(cloudSession);
+    return `
+      <section class="settings-view">
+        <div class="section-top">
+          <div>
+            <span class="eyebrow">ACCOUNT</span>
+            <h2>Settings</h2>
           </div>
-          <h1>Join a household</h1>
-          <p class="auth-copy">Create a household for your apartment, or enter an invite code from a roommate.</p>
-          <form id="household-create">
-            <label>Household name
-              <input name="name" placeholder="Apartment 4B" required />
-            </label>
-            <button type="submit" class="primary-button auth-submit">Create household</button>
-          </form>
-          <form id="household-join">
-            <label>Invite code
-              <input name="code" placeholder="Invite code" autocapitalize="characters" required />
-            </label>
-            <button type="submit" class="secondary-button auth-submit">Join with code</button>
-          </form>
-          ${householdError ? `<p class="form-error" role="alert">${escapeHtml(householdError)}</p>` : ''}
-          <button type="button" class="text-link" id="household-signout">Sign out</button>
         </div>
-      </div>
+        <article class="settings-card">
+          <h3>Account</h3>
+          ${
+            signedIn
+              ? `<p><strong>${escapeHtml(cloudSession.user.displayName)}</strong><br>${escapeHtml(cloudSession.user.email)}</p>
+                 <button type="button" class="secondary-button" id="settings-sign-out">Sign out</button>`
+              : `<p>You are using Steadfast on this device only. Sign in to save privately to your account, then optionally share a household later.</p>`
+          }
+        </article>
+        <article class="settings-card" id="settings-household">
+          <h3>Household</h3>
+          ${
+            !signedIn
+              ? `<p>Household sharing is available after you sign in. You can keep planning solo until then.</p>`
+              : household
+                ? `<p>You are in <strong>${escapeHtml(household.name)}</strong> as ${escapeHtml(household.role)}.</p>
+                   <p class="settings-copy">Household-visible items sync with roommates. Private items stay private.</p>
+                   <button type="button" class="primary-button" id="settings-invite">Generate invite code</button>
+                   ${
+                     latestInviteCode
+                       ? `<p class="invite-banner" id="settings-invite-code">Invite code: <strong>${escapeHtml(latestInviteCode)}</strong></p>`
+                       : ''
+                   }`
+                : `<p>You are planning solo. Create a household or join one with an invite code whenever you want to share.</p>
+                   <form id="settings-household-create" class="settings-form">
+                     <label>Household name
+                       <input name="name" placeholder="Apartment 4B" required />
+                     </label>
+                     <button type="submit" class="primary-button">Create household</button>
+                   </form>
+                   <form id="settings-household-join" class="settings-form">
+                     <label>Invite code
+                       <input name="code" placeholder="Invite code" autocapitalize="characters" required />
+                     </label>
+                     <button type="submit" class="secondary-button">Join with code</button>
+                   </form>`
+          }
+          ${householdError ? `<p class="form-error" role="alert">${escapeHtml(householdError)}</p>` : ''}
+        </article>
+      </section>
     `;
-    root.querySelector('#household-create').onsubmit = async (e) => {
-      e.preventDefault();
-      householdError = '';
-      try {
-        await cloudClient().createHousehold(String(new FormData(e.target).get('name') || ''));
-        cloudSession = await cloudClient().me();
-        await afterCloudSignIn();
-      } catch (err) {
-        householdError = err.message || 'Could not create household.';
-        renderHouseholdSetup();
-      }
-    };
-    root.querySelector('#household-join').onsubmit = async (e) => {
-      e.preventDefault();
-      householdError = '';
-      try {
-        await cloudClient().acceptInvite(String(new FormData(e.target).get('code') || ''));
-        cloudSession = await cloudClient().me();
-        await afterCloudSignIn();
-      } catch (err) {
-        householdError = err.message || 'Could not join household.';
-        renderHouseholdSetup();
-      }
-    };
-    root.querySelector('#household-signout').onclick = () => signOutCloud();
   }
 
   function render() {
     if (cloudAvailable && !cloudLocalOnly && !cloudSession) {
       renderAuth();
-      return;
-    }
-    if (cloudSession && !(cloudSession.memberships || []).length) {
-      renderHouseholdSetup();
       return;
     }
 
@@ -1094,7 +1091,7 @@
             </div>
           </div>
           <nav>
-            ${[['Planner', 'calendar'], ['People', 'users'], ['Goals', 'target']]
+            ${[['Planner', 'calendar'], ['People', 'users'], ['Goals', 'target'], ['Settings', 'settings']]
               .map(
                 ([label, i]) => `
               <button type="button" class="nav-item ${activeTab === label ? 'active' : ''}" data-tab="${label}"${activeTab === label ? ' aria-current="page"' : ''}>
@@ -1116,7 +1113,7 @@
               <span class="avatar">${escapeHtml((cloudSession?.user?.displayName || 'D').slice(0, 1).toUpperCase())}</span>
               <span><strong>${escapeHtml(cloudSession?.user?.displayName || 'Dallas')}</strong><small>${
                 cloudSession
-                  ? escapeHtml(cloudSession.memberships?.[0]?.name || 'Household')
+                  ? escapeHtml(currentHousehold()?.name || 'Personal space')
                   : 'Personal space'
               }</small></span>
             </div>
@@ -1129,15 +1126,12 @@
               ${
                 cloudSession
                   ? `<div class="workspace-actions">
-                      <button type="button" class="text-link" id="invite-roommate">Invite roommate</button>
+                      <button type="button" class="text-link" id="open-settings">Settings</button>
                       <button type="button" class="text-link" id="sign-out">Sign out</button>
-                    </div>
-                    ${
-                      latestInviteCode
-                        ? `<p class="invite-code" id="invite-code">Invite code: <strong>${escapeHtml(latestInviteCode)}</strong></p>`
-                        : ''
-                    }`
-                  : ''
+                    </div>`
+                  : `<div class="workspace-actions">
+                      <button type="button" class="text-link" id="open-settings">Settings</button>
+                    </div>`
               }
             </div>
           </div>
@@ -1151,7 +1145,7 @@
             </div>
             <div class="topbar-actions">
               ${
-                cloudSession
+                currentHousehold()
                   ? `<button type="button" class="today-button" id="invite-roommate-top">Invite</button>`
                   : ''
               }
@@ -1163,7 +1157,15 @@
               ? `<p class="invite-banner" id="invite-banner">Invite code: <strong>${escapeHtml(latestInviteCode)}</strong></p>`
               : ''
           }
-          ${activeTab === 'Planner' ? plannerView() : activeTab === 'People' ? peopleView() : goalsView()}
+          ${
+            activeTab === 'Planner'
+              ? plannerView()
+              : activeTab === 'People'
+                ? peopleView()
+                : activeTab === 'Goals'
+                  ? goalsView()
+                  : settingsView()
+          }
         </main>
         ${activeTab === 'Planner' ? `<button type="button" class="fab" id="fab-add" aria-label="Add to plan">${icon('plus')}</button>` : ''}
       </div>
@@ -1192,9 +1194,14 @@
     document.querySelector('#today')?.addEventListener('click', goToday);
     document.querySelector('#export-workspace')?.addEventListener('click', exportWorkspace);
     document.querySelector('#import-workspace')?.addEventListener('click', openImportDialog);
-    document.querySelector('#invite-roommate')?.addEventListener('click', inviteRoommate);
     document.querySelector('#invite-roommate-top')?.addEventListener('click', inviteRoommate);
+    document.querySelector('#open-settings')?.addEventListener('click', () => {
+      activeTab = 'Settings';
+      mobileNavOpen = false;
+      render();
+    });
     document.querySelector('#sign-out')?.addEventListener('click', signOutCloud);
+    bindSettingsEvents();
     document.querySelector('[data-action="toggle-nav"]')?.addEventListener('click', () => {
       mobileNavOpen = !mobileNavOpen;
       render();
@@ -2008,7 +2015,7 @@
         </label>
 
         ${
-          cloudSession
+          currentHousehold()
             ? `<label class="share-toggle">
                 <input type="checkbox" name="shareHousehold" ${draft.visibility === 'household' ? 'checked' : ''} />
                 Share with household
@@ -2557,10 +2564,47 @@
     try {
       const result = await cloudClient().createInvite(householdId);
       latestInviteCode = result.invite.code;
+      householdError = '';
+      activeTab = 'Settings';
       render();
     } catch (err) {
-      alert(err.message || 'Could not create an invite.');
+      householdError = err.message || 'Could not create an invite.';
+      activeTab = 'Settings';
+      render();
     }
+  }
+
+  function bindSettingsEvents() {
+    document.querySelector('#settings-sign-out')?.addEventListener('click', signOutCloud);
+    document.querySelector('#settings-invite')?.addEventListener('click', inviteRoommate);
+    document.querySelector('#settings-household-create')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      householdError = '';
+      try {
+        await cloudClient().createHousehold(String(new FormData(e.target).get('name') || ''));
+        cloudSession = await cloudClient().me();
+        await afterCloudSignIn();
+        activeTab = 'Settings';
+        render();
+      } catch (err) {
+        householdError = err.message || 'Could not create household.';
+        render();
+      }
+    });
+    document.querySelector('#settings-household-join')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      householdError = '';
+      try {
+        await cloudClient().acceptInvite(String(new FormData(e.target).get('code') || ''));
+        cloudSession = await cloudClient().me();
+        await afterCloudSignIn();
+        activeTab = 'Settings';
+        render();
+      } catch (err) {
+        householdError = err.message || 'Could not join household.';
+        render();
+      }
+    });
   }
 
   async function signOutCloud() {
@@ -2603,9 +2647,7 @@
     const workspace = await cloudClient().loadWorkspace();
     applyCloudWorkspace(workspace);
     if (workspace.memberships) cloudSession.memberships = workspace.memberships;
-    if ((cloudSession.memberships || []).length) {
-      await maybeImportLocalData();
-    }
+    await maybeImportLocalData();
     render();
   }
 
