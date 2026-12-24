@@ -1,0 +1,20 @@
+# Steadfast roommate beta — one free Render web service.
+# Serves the allowlisted frontend and the Path A API from the same origin.
+# Database is Neon Postgres via DATABASE_URL. Do not add a Render Postgres.
+
+services:
+  - type: web
+    name: steadfast
+    runtime: node
+    plan: free
+    branch: cursor/neon-api-auth-174d
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: DATABASE_URL
+        sync: false
+      - key: SESSION_SECRET
+        generateValue: true
